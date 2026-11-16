@@ -1,64 +1,102 @@
-"""Extracts the meaningful article body from raw NHSBSA knowledge-base HTML."""
+"""Extract article structure, link destinations and dated HTML tables."""
 from __future__ import annotations
-
+import hashlib
 import re
-from typing import Optional
-
+from datetime import datetime, timezone
+from urllib.parse import urljoin, urlsplit, urlunsplit
 from bs4 import BeautifulSoup
+from ..schemas import Article, DocumentLink, DocumentSection, DocumentTable
 
-from ..schemas import Article
+
+def canonical_url(url: str) -> str:
+    if len(url) > 2048:
+        raise ValueError("Source URL exceeds the supported length")
+    p = urlsplit(url)
+    if p.scheme.lower() != "https" or not p.hostname or p.username or p.password:
+        raise ValueError("Only public HTTPS source URLs are accepted")
+    if p.port not in (None, 443):
+        raise ValueError("Nonstandard source port")
+    return urlunsplit(("https", p.hostname.lower(), p.path.rstrip("/") or "/", p.query, ""))
 
 
-_STRIP_TAGS = ("script", "style", "noscript", "iframe", "svg", "form", "nav", "footer")
-
-_PRIMARY_SELECTORS = (
-    "div.knowledge-article-content",
-    "div.knowledge-article",
-    "article",
-    "main",
-)
+def date_in(text: str) -> str | None:
+    matches = re.findall(r"\b(\d{1,2} [A-Za-z]+ 20\d{2})\b", " ".join(text.split()))
+    for match in matches:
+        try:
+            return datetime.strptime(match, "%d %B %Y").date().isoformat()
+        except ValueError:
+            continue
+    return None
 
 
 class HtmlCleaner:
-    """Turns a raw HTML string into a clean :class:`Article`."""
-
-    def clean(self, url: str, html: str) -> Optional[Article]:
+    def clean(self, url: str, html: str) -> Article | None:
         if not html:
             return None
-
+        url = canonical_url(url)
         soup = BeautifulSoup(html, "lxml")
-
-        for tag_name in _STRIP_TAGS:
-            for tag in soup.find_all(tag_name):
-                tag.decompose()
-
-        title = self._extract_title(soup)
-        body = self._extract_body(soup)
-        text = self._normalise_whitespace(body)
-
-        if len(text) < 40:
-            return None
-
-        return Article(url=url, title=title or url, content=text)
-
-    def _extract_title(self, soup: BeautifulSoup) -> str:
-        for selector in ("h1", "title"):
-            tag = soup.select_one(selector)
-            if tag and tag.get_text(strip=True):
-                return tag.get_text(strip=True)
-        return ""
-
-    def _extract_body(self, soup: BeautifulSoup) -> str:
-        for selector in _PRIMARY_SELECTORS:
+        title_node = soup.find("h1") or soup.find("title")
+        title = title_node.get_text(" ", strip=True) if title_node else url
+        for tag in soup.select("script,style,noscript,iframe,svg,form,nav,footer,header,.breadcrumb,.menu"):
+            tag.decompose()
+        body = None
+        for selector in ("div.knowledge-article-content", ".field--name-body", "div.knowledge-article", "article", "main"):
             node = soup.select_one(selector)
-            if node:
-                text = node.get_text(separator="\n", strip=True)
-                if len(text) > 80:
-                    return text
-        body = soup.body or soup
-        return body.get_text(separator="\n", strip=True)
-
-    def _normalise_whitespace(self, text: str) -> str:
-        lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines()]
-        lines = [ln for ln in lines if ln]
-        return "\n".join(lines)
+            if node and len(node.get_text(strip=True)) > 40:
+                body = node
+                break
+        if body is None:
+            body = soup.body or soup
+        links = []
+        seen = set()
+        for anchor in body.select("a[href]"):
+            label = anchor.get_text(" ", strip=True)
+            raw = anchor.get("href", "")
+            if not label or raw.startswith("#"):
+                continue
+            try:
+                target = canonical_url(urljoin(url, raw))
+            except ValueError:
+                continue
+            heading = anchor.find_previous(["h1", "h2", "h3", "h4"])
+            section = heading.get_text(" ", strip=True) if heading else title
+            if target != url and target not in seen:
+                seen.add(target)
+                links.append(DocumentLink(url=target, label=label, section=section))
+        tables = []
+        for table in list(body.find_all("table")):
+            rows = [[" ".join(cell.get_text(" ", strip=True).split()) for cell in row.find_all(["th", "td"], recursive=False)]
+                    for row in table.find_all("tr")]
+            rows = [row for row in rows if row]
+            if len(rows) < 2:
+                continue
+            heading = table.find_previous(["h2", "h3", "h4"])
+            caption = table.find("caption")
+            table_title = caption.get_text(" ", strip=True) if caption else (heading.get_text(" ", strip=True) if heading else title)
+            headers = rows[0]
+            effective = date_in(" ".join(headers)) or date_in(table_title)
+            tables.append(DocumentTable(title=table_title, headers=headers, rows=rows[1:],
+                effective_from=effective, source_url=url))
+            table.decompose()  # Separate table chunks retain cells/headers as a unit.
+        sections = []
+        heading = title
+        lines = []
+        for node in body.find_all(["h1", "h2", "h3", "h4", "p", "li"]):
+            if node.name.startswith("h"):
+                if lines:
+                    sections.append(DocumentSection(heading=heading, text="\n".join(lines)))
+                heading, lines = node.get_text(" ", strip=True), []
+            elif not node.find_parent(["p", "li"]):
+                text = " ".join(node.get_text(" ", strip=True).split())
+                if text:
+                    lines.append(text)
+        if lines:
+            sections.append(DocumentSection(heading=heading, text="\n".join(lines)))
+        if not sections:
+            sections = [DocumentSection(heading=title, text=body.get_text(" ", strip=True))]
+        content = "\n\n".join(s.heading + "\n" + s.text for s in sections)
+        if len(content) < 40 and not tables:
+            return None
+        return Article(url=url, title=title, content=content, links=links, tables=tables,
+            sections=sections, fetched_at=datetime.now(timezone.utc).isoformat(),
+            content_hash=hashlib.sha256(html.encode()).hexdigest())

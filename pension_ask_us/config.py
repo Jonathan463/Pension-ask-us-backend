@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List
+from typing import List, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,7 +23,8 @@ DEFAULT_ARTICLE_URLS: List[str] = [
     "https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-27795/en-us",  # How do I opt out of the NHS Pension Scheme?
     "https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04551/en-us",  # How do I request a membership statement?
 
-    # --- Contributions (5) ---
+    # --- Contributions and the official linked member-rate table ---
+    "https://www.nhsbsa.nhs.uk/member-hub/cost-being-scheme",
     "https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04392/en-us",  # What are pension contributions?
     "https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04362/en-us",  # Which payments are pensionable?
     "https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04372/en-us",  # What is salary sacrifice?
@@ -94,22 +95,37 @@ class Settings(BaseSettings):
     chroma_persist_dir: Path = PROJECT_ROOT / "pension_ask_us" / "data" / "chroma"
     chroma_collection: str = "pension_articles"
 
+    # Bounded discovery of links from article bodies (not menus).
+    crawl_max_depth: int = Field(1, ge=0, le=3)
+    crawl_max_pages: int = Field(100, ge=1, le=500)
+    crawl_delay_seconds: float = Field(0.2, ge=0, le=10)
+
     # Chunking
-    chunk_size: int = 800
-    chunk_overlap: int = 120
+    chunk_size: int = Field(800, ge=100, le=10000)
+    chunk_overlap: int = Field(120, ge=0)
 
     # Retrieval
-    top_k: int = 4
+    top_k: int = Field(4, ge=1, le=20)
+    min_similarity: float = Field(0.3, ge=0, le=1)
+    admin_api_key: str | None = Field(default=None, repr=False)
+    cors_origins: List[str] = Field(default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
+    allowed_source_hosts: List[str] = Field(default_factory=lambda: ["faq.nhsbsa.nhs.uk", "www.nhsbsa.nhs.uk"])
 
     # HTTP
-    http_timeout_seconds: float = 20.0
+    http_timeout_seconds: float = Field(20.0, gt=0, le=120)
     http_user_agent: str = "PensionAskUs/0.1 (+demo)"
 
     # Article sources
     article_urls: List[str] = Field(default_factory=lambda: list(DEFAULT_ARTICLE_URLS))
 
-    # Optional LLM (extractive fallback used when unset)
-    openai_api_key: str | None = None
+    # Local model by default; external provider is explicitly opt-in.
+    generation_provider: Literal["ollama", "openai", "extractive"] = "ollama"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen3:1.7b"
+    ollama_timeout_seconds: float = Field(90.0, gt=0, le=300)
+
+    # Optional OpenAI provider
+    openai_api_key: str | None = Field(default=None, repr=False)
     openai_model: str = "gpt-4o-mini"
 
     # Email delivery (used by POST /share). SMTP is the only backend.
@@ -117,9 +133,17 @@ class Settings(BaseSettings):
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
     smtp_username: str | None = None
-    smtp_password: str | None = None
+    smtp_password: str | None = Field(default=None, repr=False)
     smtp_use_tls: bool = True
 
+
+    @model_validator(mode="after")
+    def validate_configuration(self):
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
+        if self.admin_api_key is not None and len(self.admin_api_key) < 32:
+            raise ValueError("admin_api_key must have at least 32 characters")
+        return self
 
 def get_settings() -> Settings:
     """Factory used as a FastAPI dependency."""

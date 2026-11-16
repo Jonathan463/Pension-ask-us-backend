@@ -37,4 +37,5 @@ class IngestService:
         return IngestResponse(
             articles_ingested=result.articles_ingested,
             chunks_indexed=result.chunks_indexed,
+            coverage=result.coverage,
         )

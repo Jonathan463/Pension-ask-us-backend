@@ -1,0 +1,23 @@
+groups:
+  - name: pension-api
+    rules:
+      - alert: PensionApiHighErrorRate
+        expr: sum(rate(pension_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(pension_http_requests_total[5m])), 0.001) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Pension API error ratio exceeds 5 percent
+      - alert: PensionApiSlowQuestions
+        expr: histogram_quantile(0.95, sum by (le) (rate(pension_http_duration_seconds_bucket{route="/ask"}[5m]))) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Question p95 latency exceeds 10 seconds
+      - alert: PensionGenerationFallback
+        expr: increase(pension_generation_fallback_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Answer generation has fallen back to extractive mode

@@ -1,0 +1,7 @@
+{"id": "membership", "question": "Where can I find my NHS pension membership number?", "relevant_urls": ["https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04454/en-us"], "review_status": "unreviewed_seed"}
+{"id": "opt-out", "question": "How do I opt out of the NHS Pension Scheme?", "relevant_urls": ["https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-27795/en-us"], "review_status": "unreviewed_seed"}
+{"id": "refund", "question": "Can I get a refund of my NHS pension contributions?", "relevant_urls": ["https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04509/en-us"], "review_status": "unreviewed_seed"}
+{"id": "transfer", "question": "Can I transfer other pension benefits into the NHS Pension Scheme?", "relevant_urls": ["https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04275/en-us"], "review_status": "unreviewed_seed"}
+{"id": "ill-health", "question": "Can I take my pension on the grounds of ill health?", "relevant_urls": ["https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-05113/en-us"], "review_status": "unreviewed_seed"}
+{"id": "irrelevant", "question": "How do I bake sourdough bread?", "relevant_urls": [], "review_status": "unreviewed_seed"}
+{"id": "unsupported", "question": "What is my personal pension account balance?", "relevant_urls": [], "review_status": "unreviewed_seed"}

@@ -31,3 +31,9 @@ build
 # Docs / non-code files not needed inside the image.
 *.pdf
 README*.md
+
+# Exclude all secret environment variants and logs from build context.
+.env.*
+!.env.example
+!deployment.env.example
+*.log

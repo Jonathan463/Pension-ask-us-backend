@@ -10,9 +10,9 @@ with FastAPI, ChromaDB and Sentence-Transformers.
    sentence-aware chunks and writes embeddings to a persistent vector store.
 2. **Retrieve** — embeds incoming questions and pulls the top-K most similar
    chunks via cosine similarity.
-3. **Generate** — composes an answer from those chunks. Uses an OpenAI chat
-   model when `PENSION_OPENAI_API_KEY` is set; otherwise falls back to a
-   deterministic extractive generator (no external API calls).
+3. **Generate** — composes an answer from those chunks. Uses a local Ollama model by default to explain the highest-ranked article.
+   Returns one answer and one source. If local inference is unavailable, it
+   returns explicitly labelled source text. OpenAI is an optional opt-in provider.
 4. **Share** — emails an article excerpt to a recipient via SMTP.
 
 ## Architecture
@@ -70,7 +70,10 @@ for the full list. The most useful ones:
 |---|---|---|
 | `PENSION_CHROMA_PERSIST_DIR` | `pension_ask_us/data/chroma` | Where the vector index lives. Override to mount a volume. |
 | `PENSION_TOP_K` | `4` | Default number of chunks returned per question. |
-| `PENSION_OPENAI_API_KEY` | _(unset)_ | Optional. Enables the OpenAI generator; falls back to extractive when blank. |
+| `PENSION_GENERATION_PROVIDER` | `ollama` | Local Ollama, `extractive`, or explicitly opt-in `openai`. |
+| `PENSION_OLLAMA_MODEL` | `qwen3:1.7b` | Local generation model; download before first use. |
+| `PENSION_OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Backend-to-Ollama URL. |
+| `PENSION_OPENAI_API_KEY` | _(unset)_ | Only used when provider is explicitly `openai`. |
 | `PENSION_OPENAI_MODEL` | `gpt-4o-mini` | Chat model used when `PENSION_OPENAI_API_KEY` is set. |
 | `PENSION_EMAIL_FROM`, `PENSION_SMTP_*` | _(unset)_ | SMTP for `POST /share`. See `.env.example` for the Gmail pattern. |
 
@@ -115,3 +118,54 @@ points at this API via `VITE_API_BASE_URL`.
 ## License
 
 See [`LICENSE`](./LICENSE).
+
+## Production hardening
+
+See [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for configuration, protected admin endpoints, monitoring, evals, and remaining launch requirements. Public email sharing now uses the user's email client; server SMTP and ingestion require an administrative key.
+
+## One article, one explained answer
+
+The highest-scoring retrieved chunk selects the winning article. The generator receives
+that article's indexed passages in document order, and the API returns exactly one
+source (or no source when evidence is absent). It does not present second/third results.
+The model explains the evidence in paragraphs and must distinguish member and employer
+contributions and flag missing figures/dates. Model output still requires quality evals.
+
+Start Ollama and download the default local model:
+
+```sh
+ollama serve
+# In another terminal:
+ollama pull qwen3:1.7b
+```
+
+If using an installed Ollama app, it may already run the server. The service sends chat
+requests to the local `/api/chat` endpoint with thinking disabled. No Ollama Python SDK
+or OpenAI key is required. Model text is only used when a complete reply is returned;
+missing model, connection errors, truncation and timeouts trigger labelled source text.
+A single local generation slot limits CPU overload; concurrent requests may fall back.
+The browser waits up to 120 seconds; Ollama's default read timeout is 90 seconds.
+
+`AskResponse.generation_mode` is `model`, `extractive`, `fallback`, or `no_evidence`.
+The UI displays the mode honestly. Email sharing opens the user's email client with the
+question, full answer and single source included; it does not automatically send mail.
+
+For Docker, `127.0.0.1` is the API container. Set `PENSION_OLLAMA_BASE_URL` to the reachable
+Ollama service address; on Docker Desktop a host Ollama may be addressed through
+`http://host.docker.internal:11434` if its listener/network permits. Do not publish an
+unauthenticated Ollama endpoint to the internet. Production inference uses your own
+compute; no paid model API is required.
+
+To use OpenAI later, install `requirements-openai.txt`, explicitly set
+`PENSION_GENERATION_PROVIDER=openai`, and supply its key. There is no automatic fallback
+from Ollama to a paid provider.
+
+## Linked documents and dated rate tables (latest behavior)
+
+See [LINKED_DOCUMENTS.md](LINKED_DOCUMENTS.md). Answers now use up to two supporting
+documents while displaying one explanation. Ingestion follows approved body links
+with bounded depth/pages and preserves dated HTML tables. The API returns
+`evidence_tables` and an optional deterministic `selected_rate`; the UI renders these
+and includes them plus every supporting source in the email body. This supersedes
+the earlier one-article-only description above. The admin-only `/coverage` endpoint
+reports discovered/indexed/skipped/failed URLs and publication status.

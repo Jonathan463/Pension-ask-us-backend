@@ -23,6 +23,37 @@ class TextChunker:
         self._overlap = chunk_overlap
 
     def chunk(self, article: Article) -> List[Chunk]:
+        chunks = []
+        sections = article.sections or []
+        if sections:
+            for section in sections:
+                partial = article.model_copy(update={"content": section.text, "sections": [], "tables": []})
+                chunks.extend(c.model_copy(update={"section": section.heading}) for c in self._text_chunks(partial))
+        else:
+            chunks = self._text_chunks(article)
+        for table in article.tables:
+            # Each row group repeats its title, effective date and full column headers.
+            batch = []
+            for row in table.rows:
+                if batch and len(table.model_copy(update={"rows": batch + [row]}).as_text()) > self._chunk_size:
+                    part = table.model_copy(update={"rows": batch})
+                    chunks.append(Chunk(id="pending", url=article.url, title=article.title,
+                        text=part.as_text(), kind="table", section=table.title, table=part))
+                    batch = []
+                batch.append(row)
+            if batch:
+                part = table.model_copy(update={"rows": batch})
+                chunks.append(Chunk(id="pending", url=article.url, title=article.title,
+                    text=part.as_text(), kind="table", section=table.title, table=part))
+        for index, chunk in enumerate(chunks):
+            chunk.position = index
+            chunk.id = self._chunk_id(article.url, index, chunk.text)
+            chunk.links = article.links
+            chunk.fetched_at = article.fetched_at
+            chunk.content_hash = article.content_hash
+        return chunks
+
+    def _text_chunks(self, article: Article) -> List[Chunk]:
         sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(article.content) if s.strip()]
         if not sentences:
             return []

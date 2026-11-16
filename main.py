@@ -39,7 +39,7 @@ def cmd_ingest() -> int:
 def cmd_serve(host: str, port: int) -> int:
     import uvicorn
 
-    uvicorn.run("pension_ask_us.api.app:app", host=host, port=port, reload=False)
+    uvicorn.run("pension_ask_us.api.app:app", host=host, port=port, reload=False, access_log=False)
     return 0
 
 

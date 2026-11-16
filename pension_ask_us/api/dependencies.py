@@ -15,6 +15,7 @@ from ..generation.generator import (
     AnswerGenerator,
     ExtractiveGenerator,
     OpenAIGenerator,
+    OllamaGenerator,
 )
 from ..ingestion.chunker import TextChunker
 from ..ingestion.cleaner import HtmlCleaner
@@ -52,13 +53,19 @@ def get_retrieval_service() -> RetrievalService:
         embedder=get_embedder(),
         vector_store=get_vector_store(),
         default_top_k=s.top_k,
+        min_similarity=s.min_similarity,
     )
 
 
 @lru_cache(maxsize=1)
 def get_generator() -> AnswerGenerator:
     s = _settings()
-    if s.openai_api_key:
+    if s.generation_provider == "ollama":
+        return OllamaGenerator(base_url=s.ollama_base_url, model=s.ollama_model,
+            timeout_seconds=s.ollama_timeout_seconds)
+    if s.generation_provider == "openai":
+        if not s.openai_api_key:
+            raise ValueError("OpenAI generation requires an API key")
         return OpenAIGenerator(api_key=s.openai_api_key, model=s.openai_model)
     return ExtractiveGenerator()
 
@@ -68,6 +75,7 @@ def build_fetcher() -> ArticleFetcher:
     return HttpArticleFetcher(
         timeout_seconds=s.http_timeout_seconds,
         user_agent=s.http_user_agent,
+        allowed_hosts=s.allowed_source_hosts,
     )
 
 
@@ -75,6 +83,9 @@ def build_ingestion_pipeline(source: ArticleSource | None = None) -> IngestionPi
     s = _settings()
     return IngestionPipeline(
         source=source or StaticUrlSource(s.article_urls),
+        max_depth=s.crawl_max_depth, max_pages=s.crawl_max_pages,
+        delay_seconds=s.crawl_delay_seconds, allowed_hosts=s.allowed_source_hosts,
+        report_path=s.chroma_persist_dir.parent / "ingestion-report.json",
         fetcher=build_fetcher(),
         cleaner=HtmlCleaner(),
         chunker=TextChunker(

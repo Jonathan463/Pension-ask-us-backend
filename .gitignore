@@ -40,3 +40,7 @@ htmlcov/
 
 # Runtime data (vector store persists locally)
 pension_ask_us/data/chroma/
+
+# Operational state and logs stay outside source control.
+*.log
+pension_ask_us/data/

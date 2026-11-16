@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from typing import List, Optional
+from ..observability import STAGES, RESULTS
 
 from ..exceptions import EmptyKnowledgeBaseError, InvalidQuestionError
 from ..generation.generator import AnswerGenerator
 from ..retrieval.service import RetrievalService
+from ..retrieval.evidence import assemble, choose_tables, select_member_rate
 from ..schemas import AskResponse, RetrievedChunk, Source
 from ..vector_store.store import VectorStore
 
@@ -38,13 +40,23 @@ class AskService:
                 "Knowledge base is empty. Run ingestion before asking."
             )
 
-        retrieved = self._retrieval.retrieve(cleaned, top_k=top_k)
-        answer = self._generator.generate(cleaned, retrieved)
-        sources = self._build_sources(retrieved)
+        with STAGES.labels("retrieval").time():
+            retrieved = self._retrieval.retrieve(cleaned, top_k=top_k)
+        RESULTS.observe(len(retrieved))
+        with STAGES.labels("evidence_assembly").time():
+            selected = assemble(cleaned, retrieved, self._vector_store)
+        tables = choose_tables(selected, cleaned)
+        rate = select_member_rate(cleaned, tables)
+        with STAGES.labels("generation").time():
+            generated = self._generator.generate_result(cleaned, selected)
+        sources = self._build_sources(selected)
         top_source = self._pick_top_source(sources)
         return AskResponse(
             question=cleaned,
-            answer=answer,
+            answer=generated.answer,
+            generation_mode=generated.mode,
+            evidence_tables=tables,
+            selected_rate=rate,
             sources=sources,
             top_source=top_source,
         )
@@ -54,7 +66,7 @@ class AskService:
         """Collapse retrieved chunks to one Source per URL, keeping best score."""
         unique: dict[str, Source] = {}
         for rc in retrieved:
-            candidate = Source(title=rc.chunk.title, url=rc.chunk.url, score=rc.score)
+            candidate = Source(title=rc.chunk.title, url=rc.chunk.url, score=rc.score, fetched_at=rc.chunk.fetched_at)
             existing = unique.get(candidate.url)
             if existing is None or candidate.score > existing.score:
                 unique[candidate.url] = candidate

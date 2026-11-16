@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.exceptions import RequestValidationError
+from ..observability import request_id
 from fastapi.responses import JSONResponse
 
 from ..exceptions import PensionAskUsError
@@ -19,6 +21,17 @@ logger = logging.getLogger(__name__)
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach all application exception handlers to ``app``."""
+
+    @app.exception_handler(HTTPException)
+    async def handle_http(request: Request, exc: HTTPException):
+        return JSONResponse(status_code=exc.status_code, content={"error": "http_error",
+            "message": str(exc.detail), "details": {}}, headers=exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation(request: Request, exc: RequestValidationError):
+        return JSONResponse(status_code=422, content={"error": "validation_error",
+            "message": "Request validation failed.", "details": {"fields": [
+                {"location": list(e["loc"]), "type": e["type"]} for e in exc.errors()]}})
 
     @app.exception_handler(PensionAskUsError)
     async def handle_app_error(
@@ -32,7 +45,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             request.url.path,
             exc.message,
         )
-        return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.error_code, "message": exc.message if exc.status_code < 500 else "The operation failed. Contact support with the request ID.", "details": {}})
 
     @app.exception_handler(Exception)
     async def handle_unexpected(
@@ -43,6 +56,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
         return JSONResponse(
             status_code=500,
+            headers={"X-Request-ID": request_id.get()},
             content={
                 "error": "internal_error",
                 "message": "An unexpected error occurred.",
