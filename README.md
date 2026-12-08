@@ -169,3 +169,7 @@ with bounded depth/pages and preserves dated HTML tables. The API returns
 and includes them plus every supporting source in the email body. This supersedes
 the earlier one-article-only description above. The admin-only `/coverage` endpoint
 reports discovered/indexed/skipped/failed URLs and publication status.
+
+## Generation fallback diagnostics
+
+See [FALLBACK_DIAGNOSTICS.md](FALLBACK_DIAGNOSTICS.md). The API returns `fallback_reason`, logs record a content-free reason with the request ID, and Prometheus exposes fallback counts by provider/reason. Equivalent numeric formats are normalised while numeric types and rates remain checked.

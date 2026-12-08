@@ -1,4 +1,3 @@
-"""Bounded-cardinality metrics and privacy-conscious request correlation."""
 import json
 import logging
 from contextvars import ContextVar
@@ -9,12 +8,14 @@ from prometheus_client import Counter, Histogram, Gauge
 from starlette.middleware.base import BaseHTTPMiddleware
 
 request_id = ContextVar("request_id", default="")
+INDEXED_CHUNKS = Gauge("pension_indexed_chunks", "Chunks in the currently published local index")
 INGESTION = Gauge("pension_ingestion_pages", "Pages by status in the most recent ingestion attempt", ["status"])
 REQUESTS = Counter("pension_http_requests_total", "Completed requests", ["route", "method", "status"])
-LATENCY = Histogram("pension_http_duration_seconds", "HTTP latency", ["route", "method"])
-STAGES = Histogram("pension_rag_stage_duration_seconds", "RAG stage latency", ["stage"])
+LATENCY = Histogram("pension_http_duration_seconds", "HTTP latency", ["route", "method"], buckets=(0.05,0.1,0.25,0.5,1,2,5,10,20,30,60,90,120))
+STAGES = Histogram("pension_rag_stage_duration_seconds", "RAG stage latency", ["stage"], buckets=(0.01,0.05,0.1,0.5,1,2,5,10,20,30,60,90,120))
 RESULTS = Histogram("pension_retrieved_chunks", "Chunks above the relevance threshold", buckets=(0, 1, 2, 4, 8, 20))
 FALLBACKS = Counter("pension_generation_fallback_total", "Provider generation failures")
+FALLBACK_REASONS = Counter("pension_generation_fallback_reason_total", "Generation fallbacks by provider and reason", ["provider", "reason"])
 TOKENS = Counter("pension_generation_tokens_total", "Provider token usage", ["kind"])
 logger = logging.getLogger("pension.telemetry")
 if not logger.handlers:

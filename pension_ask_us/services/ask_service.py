@@ -6,6 +6,7 @@ from ..observability import STAGES, RESULTS
 
 from ..exceptions import EmptyKnowledgeBaseError, InvalidQuestionError
 from ..generation.generator import AnswerGenerator
+from ..generation_diagnostics import record_fallback
 from ..retrieval.service import RetrievalService
 from ..retrieval.evidence import assemble, choose_tables, select_member_rate
 from ..schemas import AskResponse, RetrievedChunk, Source
@@ -51,15 +52,19 @@ class AskService:
             generated = self._generator.generate_result(cleaned, selected)
         sources = self._build_sources(selected)
         top_source = self._pick_top_source(sources)
-        return AskResponse(
+        response = AskResponse(
             question=cleaned,
             answer=generated.answer,
             generation_mode=generated.mode,
+            fallback_reason=generated.fallback_reason,
             evidence_tables=tables,
             selected_rate=rate,
             sources=sources,
             top_source=top_source,
         )
+        if response.fallback_reason and response.fallback_reason != generated.fallback_reason:
+            record_fallback("response_contract", response.fallback_reason)
+        return response
 
     @staticmethod
     def _build_sources(retrieved: List[RetrievedChunk]) -> List[Source]:

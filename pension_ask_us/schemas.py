@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from typing import List, Optional, Literal
 
-from pydantic import BaseModel, Field
+import re
+from pydantic import BaseModel, Field, model_validator
+from .generation_diagnostics import FallbackReason
 
 
 class DocumentLink(BaseModel):
@@ -89,6 +91,27 @@ class AskResponse(BaseModel):
     generation_mode: Literal["model", "extractive", "fallback", "no_evidence"] = "extractive"
     evidence_tables: List[DocumentTable] = Field(default_factory=list)
     selected_rate: Optional[str] = None
+    fallback_reason: Optional[FallbackReason] = None
+
+    @model_validator(mode="after")
+    def enforce_display_consistency(self):
+        # This is a response contract for every generation path, not a prompt heuristic.
+        self.evidence_tables = [
+            t for t in self.evidence_tables
+            if t.headers and all(h.strip() for h in t.headers) and t.rows
+            and all(len(row) == len(t.headers) and all(cell.strip() for cell in row)
+                    for row in t.rows)
+        ]
+        if not self.evidence_tables:
+            self.selected_rate = None
+            if re.search(r"\b(?:tables?|tabular)\b", self.answer, re.I):
+                self.answer = (
+                    "I couldn't produce a reliable answer from the retrieved information. "
+                    "Please check the linked source articles or clarify your question."
+                )
+                self.generation_mode = "no_evidence"
+                self.fallback_reason = "missing_table"
+        return self
 
 
 class IngestRequest(BaseModel):

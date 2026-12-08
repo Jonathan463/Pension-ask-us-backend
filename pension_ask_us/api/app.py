@@ -74,10 +74,12 @@ def create_app() -> FastAPI:
         return report
 
     @app.get("/metrics", dependencies=[Depends(require_admin)])
-    def metrics():
+    def metrics(vector_store: VectorStore = Depends(deps.get_vector_store)):
         path = deps._settings().chroma_persist_dir.parent / "ingestion-report.json"
         if path.exists():
             coverage()
+        from ..observability import INDEXED_CHUNKS
+        INDEXED_CHUNKS.set(vector_store.count())
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     @app.get("/health")

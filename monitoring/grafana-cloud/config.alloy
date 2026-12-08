@@ -1,0 +1,82 @@
+// Native Alloy collector on the same host as the local application.
+prometheus.scrape "pension" {
+  targets = [{
+    "__address__" = sys.env("PENSION_METRICS_TARGET"),
+    "service" = "pension-ask-us",
+    "environment" = sys.env("PENSION_ENVIRONMENT"),
+    "instance" = sys.env("PENSION_INSTANCE"),
+  }]
+  job_name = "pension-api"
+  scrape_interval = "30s"
+  http_headers = { "X-Admin-Key" = [sys.env("PENSION_ADMIN_API_KEY")] }
+  forward_to = [prometheus.remote_write.cloud.receiver]
+}
+
+prometheus.exporter.blackbox "health" {
+  config = "{modules: {http_2xx: {prober: http, timeout: 5s, http: {valid_status_codes: [200], preferred_ip_protocol: ip4}}}}"
+  targets = [
+    {name = "api_liveness", address = sys.env("PENSION_API_BASE_URL") + "/live", module = "http_2xx", probe = "api_liveness", service = "pension-ask-us", environment = sys.env("PENSION_ENVIRONMENT")},
+    {name = "api_readiness", address = sys.env("PENSION_API_BASE_URL") + "/ready", module = "http_2xx", probe = "api_readiness", service = "pension-ask-us", environment = sys.env("PENSION_ENVIRONMENT")},
+    {name = "frontend", address = sys.env("PENSION_FRONTEND_URL"), module = "http_2xx", probe = "frontend", service = "pension-ask-us", environment = sys.env("PENSION_ENVIRONMENT")},
+    {name = "ollama_server", address = sys.env("PENSION_OLLAMA_URL") + "/api/version", module = "http_2xx", probe = "ollama_server", service = "pension-ask-us", environment = sys.env("PENSION_ENVIRONMENT")},
+  ]
+}
+prometheus.scrape "health" {
+  targets = prometheus.exporter.blackbox.health.targets
+  scrape_interval = "30s"
+  forward_to = [prometheus.remote_write.cloud.receiver]
+}
+prometheus.remote_write "cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_METRICS_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_METRICS_USER")
+      password = sys.env("GRAFANA_CLOUD_TOKEN")
+    }
+  }
+}
+
+local.file_match "pension" {
+  path_targets = [{
+    "__path__" = sys.env("PENSION_BACKEND_LOG_PATH"),
+    "job" = "pension-api",
+    "service" = "pension-ask-us",
+    "environment" = sys.env("PENSION_ENVIRONMENT"),
+    "instance" = sys.env("PENSION_INSTANCE"),
+  }]
+}
+loki.source.file "pension" {
+  targets = local.file_match.pension.targets
+  tail_from_end = true
+  forward_to = [loki.process.pension.receiver]
+}
+loki.process "pension" {
+  // Keep only known application JSON events, not historical raw/debug/exception logs.
+  stage.regex {
+    expression = "^(?:.*? :: )?(?P<json>\\{.*\\})$"
+  }
+  stage.output {
+    source = "json"
+  }
+  stage.json {
+    expressions = { event = "event" }
+  }
+  stage.labels {
+    values = {event = ""}
+  }
+  stage.match {
+    selector = "{job=\"pension-api\",event!~\"http_request|generation_fallback\"}"
+    action = "drop"
+    drop_counter_reason = "not_application_telemetry"
+  }
+  forward_to = [loki.write.cloud.receiver]
+}
+loki.write "cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_LOGS_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_LOGS_USER")
+      password = sys.env("GRAFANA_CLOUD_TOKEN")
+    }
+  }
+}

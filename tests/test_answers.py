@@ -52,7 +52,7 @@ def test_ollama_request_and_model_result():
     assert payload["think"] is False
     assert payload["stream"] is False
     assert "evidence" in json.loads(payload["messages"][1]["content"])["evidence"]
-    assert "employer rate" in SYSTEM_PROMPT
+    assert "employer contributions" in SYSTEM_PROMPT
 
 def test_local_failure_returns_single_article_with_fallback_status():
     generator = OllamaGenerator()
@@ -92,3 +92,35 @@ def test_structured_section_filter_excludes_employer_only_rates():
 def test_polish_removes_repeated_sentences_without_inventing_content():
     from pension_ask_us.generation.generator import polish_text
     assert polish_text("Pay depends on earnings. Check the source.\n\nPay depends on earnings. Next step.") == "Pay depends on earnings. Check the source.\n\nNext step."
+
+def test_answer_cannot_reference_a_table_that_is_not_returned():
+    from pension_ask_us.generation.generator import GenerationResult
+    item = result("annual allowance", "https://example.test/allowance", .8, "Annual allowance information.")
+    store = Mock(count=lambda: 1, article_chunks=lambda url: [item.chunk])
+    generator = Mock()
+    generator.generate_result.return_value = GenerationResult("The table below shows the member rates.", "model")
+    service = AskService(Mock(retrieve=lambda q, top_k: [item]), generator, store)
+    response = service.ask("How much pension will I pay yearly?")
+    assert response.evidence_tables == []
+    assert "table below" not in response.answer.lower()
+    assert "reliable answer" in response.answer
+    assert response.generation_mode == "no_evidence"
+
+def test_member_payment_question_expands_retrieval_query():
+    from pension_ask_us.retrieval.service import RetrievalService
+    embedder, store = Mock(), Mock()
+    store.query.return_value = []
+    RetrievalService(embedder, store).retrieve("How much pension will I pay yearly on 32,000?")
+    assert "member pension contribution rates" in embedder.embed_one.call_args.args[0]
+
+def test_resignation_question_does_not_receive_contribution_fallback():
+    from pension_ask_us.generation.generator import GenerationResult
+    item = result("Refund", "https://example.test/refund", .8, "Refund conditions.")
+    generator = Mock()
+    generator.generate_result.return_value = GenerationResult("The following table shows eligibility.", "model")
+    response = AskService(Mock(retrieve=lambda q, top_k: [item]), generator,
+        Mock(count=lambda: 1, article_chunks=lambda url: [item.chunk])).ask(
+        "Can I claim my pension if I resign 6months after resuming work?")
+    assert response.generation_mode == "no_evidence"
+    assert "salary" not in response.answer and "yearly" not in response.answer
+    assert "following table" not in response.answer

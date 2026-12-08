@@ -44,3 +44,8 @@ pension_ask_us/data/chroma/
 # Operational state and logs stay outside source control.
 *.log
 pension_ask_us/data/
+
+# Private Grafana Cloud connection and collector state
+monitoring/grafana-cloud/local-settings.json
+monitoring/grafana-cloud/.settings-*
+monitoring/grafana-cloud/.alloy-data/
